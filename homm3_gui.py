@@ -52,11 +52,13 @@ class SearchableCombobox(ttk.Combobox):
         "Return", "KP_Enter", "Escape", "Tab", "ISO_Left_Tab",
     }
 
-    def __init__(self, master=None, values=(), theme_getter=None, **kw):
+    def __init__(self, master=None, values=(), theme_getter=None, color_func=None, **kw):
         kw["state"] = "normal"
+        kw.setdefault("postcommand", self._on_native_post)
         super().__init__(master, values=values, **kw)
         self._all_values = list(values)
         self._theme_getter = theme_getter
+        self._color_func = color_func  # value -> foreground color (or None) for list entries
         self._popup = None
         self._listbox = None
         self._close_after_id = None
@@ -93,6 +95,32 @@ class SearchableCombobox(ttk.Combobox):
             val = tvar.get()
             if val in self._all_values:
                 self._last_valid = val
+        except Exception:
+            pass
+
+    def _color_listbox(self, listbox, items):
+        """Color entries of a listbox, given as a widget or as a Tk path name."""
+        if not callable(self._color_func):
+            return
+        path = str(listbox)
+        for i, item in enumerate(items):
+            try:
+                color = self._color_func(item)
+            except Exception:
+                color = None
+            if color:
+                self.tk.call(path, "itemconfigure", i, "-foreground", color)
+
+    def _on_native_post(self):
+        # The arrow-button dropdown is ttk's own popdown; Tk refills its listbox right after
+        # postcommand runs, so color the entries once that has happened.
+        if callable(self._color_func):
+            self.after_idle(self._color_native_popdown)
+
+    def _color_native_popdown(self):
+        try:
+            popdown = self.tk.call("ttk::combobox::PopdownWindow", self)
+            self._color_listbox(f"{popdown}.f.l", list(self["values"]))
         except Exception:
             pass
 
@@ -181,6 +209,7 @@ class SearchableCombobox(ttk.Combobox):
         if self._filtered_matches:
             for item in self._filtered_matches:
                 self._listbox.insert(tk.END, item)
+            self._color_listbox(self._listbox, self._filtered_matches)
             self._listbox.selection_clear(0, tk.END)
             self._listbox.selection_set(0)
             self._listbox.activate(0)
@@ -188,6 +217,8 @@ class SearchableCombobox(ttk.Combobox):
             self._listbox.insert(tk.END, "(No matches)")
 
         self.update_idletasks()
+        if self._popup is None:  # closed by an event handled during update_idletasks
+            return
         x = self.winfo_rootx()
         y_below = self.winfo_rooty() + self.winfo_height()
         w = max(self.winfo_width(), 240)
@@ -566,6 +597,40 @@ class GrailApp:
 
     def _get_popup_palette(self):
         return (self.card_bg, self.fg_text, self.select_bg, self.select_fg, self.entry_border)
+
+    # List colors. Each pair is (dark theme, light theme), picked to read on that theme's card color.
+    TOWN_COLORS = {
+        "Castle":     ("#7fb2ff", "#1d4ed8"),
+        "Rampart":    ("#6fd37a", "#15803d"),
+        "Tower":      ("#9fe3f5", "#0e7490"),
+        "Inferno":    ("#ff7a59", "#c2410c"),
+        "Necropolis": ("#c3a6ff", "#6d28d9"),
+        "Dungeon":    ("#e879f9", "#a21caf"),
+        "Stronghold": ("#f2b35b", "#a16207"),
+        "Fortress":   ("#a3c94f", "#4d7c0f"),
+        "Conflux":    ("#ffd84d", "#a16207"),
+        "Cove":       ("#40d9c4", "#0f766e"),
+        "Factory":    ("#e0a080", "#9a3412"),
+        "Bulwark":    ("#b8c7d9", "#475569"),
+        "Neutral":    ("#9a9aac", "#6b7280"),
+    }
+    PLAYER_COLOR_HEX = [  # Red, Blue, Tan, Green, Orange, Purple, Teal, Pink
+        ("#ff6b6b", "#dc2626"), ("#6ea8ff", "#2563eb"), ("#d9b98a", "#92703f"), ("#5fd068", "#15803d"),
+        ("#ffa94d", "#ea580c"), ("#c58cf0", "#7e22ce"), ("#3fd0c9", "#0f766e"), ("#ff8cc6", "#db2777"),
+    ]
+
+    def _themed(self, pair):
+        return pair[0] if self.current_theme == "dark" else pair[1]
+
+    def _creature_label_color(self, label):
+        town = self.creature_label_town.get(label)
+        return self._themed(self.TOWN_COLORS[town]) if town else None
+
+    def _hero_label_color(self, label):
+        owner = self._hero_label_owner.get(label, -1)
+        if 0 <= owner < len(self.PLAYER_COLOR_HEX):
+            return self._themed(self.PLAYER_COLOR_HEX[owner])
+        return self.fg_muted if hasattr(self, "fg_muted") else None
 
     def _dismiss_search_popups(self, _event=None):
         for cb in getattr(self, "_searchable_combos", []):
@@ -1224,7 +1289,8 @@ class GrailApp:
 
             tvar = tk.StringVar(value="[Empty]")
             cb = SearchableCombobox(row_frame, textvariable=tvar, values=self.creature_names,
-                                    theme_getter=self._get_popup_palette, width=32)
+                                    theme_getter=self._get_popup_palette,
+                                    color_func=self._creature_label_color, width=32)
             cb.pack(side="left", padx=5)
             self._searchable_combos.append(cb)
             self.troop_type_vars.append(tvar)
@@ -1687,13 +1753,25 @@ class GrailApp:
         creatures = self.profile["creatures"]
         # Exclude unused placeholders (122, 124, 126, 128) and siege weapons/towers (145-150, 152) from dropdown selection
         excluded_ids = {145, 146, 147, 148, 149, 150, 152}
+        is_hota = self._active_profile_name == "HotA"
+        name_counts = {}
+        for _cid, name in creatures:
+            name_counts[name] = name_counts.get(name, 0) + 1
+
+        # Labels read "Pikeman (Castle)"; the ID is only shown if two creatures share a name.
+        self.creature_id_map = {-1: "[Empty]"}
+        self.creature_label_to_id = {"[Empty]": -1}
+        self.creature_label_town = {}
+        for cid, name in creatures:
+            town = game_data.creature_town(cid, is_hota)
+            label = f"{name} ({town})" if name_counts[name] == 1 else f"{name} ({town}, ID {cid})"
+            self.creature_id_map[cid] = label
+            self.creature_label_to_id[label] = cid
+            self.creature_label_town[label] = town
         self.creature_names = ["[Empty]"] + [
-            f"{name} (ID: {cid})" for cid, name in creatures
+            self.creature_id_map[cid] for cid, name in creatures
             if cid not in excluded_ids and "NOT USED" not in name.upper()
         ]
-        self.creature_id_map = {-1: "[Empty]"}
-        for cid, name in creatures:
-            self.creature_id_map[cid] = f"{name} (ID: {cid})"
 
     def _rebuild_artifact_lists(self):
         # Non-paperdoll / non-backpack artifact IDs (handled via dedicated slots / checkboxes)
@@ -2299,12 +2377,7 @@ class GrailApp:
     def _parse_creature_id(self, text):
         if not text or text == "[Empty]":
             return -1
-        if "ID: " in text:
-            try:
-                return int(text.split("ID: ")[-1].replace(")", ""))
-            except:
-                return -1
-        return -1
+        return self.creature_label_to_id.get(text, -1)
 
     def _set_single_troop_count(self, slot_idx, count):
         self.troop_count_vars[slot_idx].set(str(count))

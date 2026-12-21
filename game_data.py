@@ -304,6 +304,31 @@ CREATURES = [
 
 CREATURE_DICT = {cid: name for cid, name in CREATURES}
 
+# Native town of each creature ID (SoD + HotA). Anything not listed is Neutral.
+_TOWN_RANGES = [
+    ("Castle", range(0, 14)),
+    ("Rampart", range(14, 28)),
+    ("Tower", range(28, 42)),
+    ("Inferno", range(42, 56)),
+    ("Necropolis", range(56, 70)),
+    ("Dungeon", range(70, 84)),
+    ("Stronghold", range(84, 98)),
+    ("Fortress", range(98, 112)),
+    ("Conflux", (112, 113, 114, 115, 118, 119, 120, 121, 123, 125, 127, 129, 130, 131)),
+    ("Cove", (151,) + tuple(range(153, 167))),
+    ("Factory", range(171, 186)),
+    ("Bulwark", range(186, 200)),
+]
+CREATURE_TOWNS = {cid: town for town, ids in _TOWN_RANGES for cid in ids}
+TOWN_ORDER = [town for town, _ in _TOWN_RANGES] + ["Neutral"]
+
+
+def creature_town(cid: int, is_hota: bool = False) -> str:
+    """Town a creature belongs to, or "Neutral". HotA moved the Halfling into Factory."""
+    if is_hota and cid == 138:
+        return "Factory"
+    return CREATURE_TOWNS.get(cid, "Neutral")
+
 EQUIPPED_SLOT_NAMES = [
     (0, "Head"),
     (1, "Shoulders"),
