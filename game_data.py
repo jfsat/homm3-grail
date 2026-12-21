@@ -323,6 +323,22 @@ CREATURE_TOWNS = {cid: town for town, ids in _TOWN_RANGES for cid in ids}
 TOWN_ORDER = [town for town, _ in _TOWN_RANGES] + ["Neutral"]
 
 
+# Within a town, creatures sort by ID, which already pairs each unit with its upgrade,
+# except where the game's IDs don't. These positions put such creatures where the town's
+# dwellings list them.
+CREATURE_SORT_POS = {
+    # Conflux: Pixie/Sprite, Air/Storm, Water/Ice, Fire/Energy, Earth/Magma, Psychic/Magic, Firebird/Phoenix
+    118: 112.0, 119: 112.1, 112: 112.2, 127: 112.3, 115: 112.4, 123: 112.5,
+    114: 112.6, 129: 112.7, 113: 112.8, 125: 112.9, 120: 113.0, 121: 113.1,
+    # Cove: Sea Dog is the Pirate's second upgrade, listed after Corsair
+    151: 158.5,
+}
+
+
+def creature_sort_pos(cid: int) -> float:
+    return CREATURE_SORT_POS.get(cid, cid)
+
+
 def creature_town(cid: int, is_hota: bool = False) -> str:
     """Town a creature belongs to, or "Neutral". HotA moved the Halfling into Factory."""
     if is_hota and cid == 138:

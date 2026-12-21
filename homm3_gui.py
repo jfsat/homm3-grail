@@ -1772,10 +1772,13 @@ class GrailApp:
             self.creature_id_map[cid] = label
             self.creature_label_to_id[label] = cid
             self.creature_label_town[label] = town
-        self.creature_names = ["[Empty]"] + [
-            self.creature_id_map[cid] for cid, name in creatures
-            if cid not in excluded_ids and "NOT USED" not in name.upper()
-        ]
+        # Grouped by town in game order (Castle ... Bulwark), Neutral last; dwelling order within a town
+        town_rank = {town: i for i, town in enumerate(game_data.TOWN_ORDER)}
+        selectable = [(cid, name) for cid, name in creatures
+                      if cid not in excluded_ids and "NOT USED" not in name.upper()]
+        selectable.sort(key=lambda c: (town_rank[self.creature_label_town[self.creature_id_map[c[0]]]],
+                                       game_data.creature_sort_pos(c[0])))
+        self.creature_names = ["[Empty]"] + [self.creature_id_map[cid] for cid, _name in selectable]
 
     def _rebuild_artifact_lists(self):
         # Non-paperdoll / non-backpack artifact IDs (handled via dedicated slots / checkboxes)
