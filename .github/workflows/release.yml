@@ -1,0 +1,82 @@
+name: Build & Release
+
+# Push a tag like v1.2.0 (matching __version__ in version.py) to build the Windows and Linux
+# executables and publish them as a GitHub Release. Installed trainers update from that release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:  # manual run: builds and uploads artifacts without publishing a release
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            built: dist/Grail.exe
+            asset: Grail.exe
+          - os: ubuntu-22.04  # older glibc = runs on more distros
+            built: dist/Grail
+            asset: Grail-linux-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check tag matches version.py
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          v=$(python -c "import version; print(version.__version__)")
+          if [ "v$v" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match version.py ($v)"; exit 1
+          fi
+
+      - name: Install build tools
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Smoke-test imports
+        shell: bash
+        run: python -c "import game_data, homm3_memory, updater, app_paths"
+
+      - name: Build
+        run: pyinstaller --noconfirm Grail.spec
+
+      - name: Rename
+        shell: bash
+        run: |
+          mkdir -p out
+          cp "${{ matrix.built }}" "out/${{ matrix.asset }}"
+          chmod +x "out/${{ matrix.asset }}" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: out/${{ matrix.asset }}
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          sha256sum * > SHA256SUMS.txt
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" --generate-notes \
+            Grail.exe Grail-linux-x86_64 SHA256SUMS.txt

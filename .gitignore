@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+build/
+dist/
+out/
+*.exe.old
+*.exe.new
+.venv/
+venv/
+.vscode/
+.idea/
