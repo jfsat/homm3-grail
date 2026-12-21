@@ -894,9 +894,13 @@ class GrailApp:
         ttk.Label(sel_top, text="Hero", style="Header.TLabel").pack(side="left", padx=(0, 8))
 
         self.hero_combobox_var = tk.StringVar()
-        self.hero_combobox = ttk.Combobox(sel_top, textvariable=self.hero_combobox_var, state="readonly", width=38)
+        self.hero_combobox = SearchableCombobox(sel_top, textvariable=self.hero_combobox_var, values=[],
+                                                theme_getter=self._get_popup_palette,
+                                                color_func=self._hero_label_color, width=38)
         self.hero_combobox.pack(side="left")
-        self.hero_combobox.bind("<<ComboboxSelected>>", self._on_hero_selected)
+        self.hero_combobox.bind("<<ComboboxSelected>>", self._on_hero_selected, add="+")
+        self._searchable_combos.append(self.hero_combobox)
+        self._hero_label_owner = {}  # dropdown label -> owner color index (-1 = none)
 
         self.show_all_heroes_var = tk.BooleanVar(value=False)
         self.show_all_cb = ttk.Checkbutton(sel_top, text="Show All Heroes", variable=self.show_all_heroes_var, command=self._populate_heroes_dropdown)
@@ -1875,13 +1879,9 @@ class GrailApp:
         cur_turn_color = self.mem.get_current_player_color()
         matched_idx = None
 
+        self._hero_label_owner = {}
         for idx, h in enumerate(filtered):
-            color_lbl = h.get("owner_name") or "Player"
-            tag = f" [{color_lbl} Active]" if h["is_active"] else ""
-            freeze_tags = self.mem.get_hero_freeze_tags(h["address"])
-            freeze_str = f" [🔒 {', '.join(freeze_tags)}]" if freeze_tags else ""
-            item_str = f"{h['name']} (Lv {h['level']}){tag}{freeze_str}"
-            dropdown_values.append(item_str)
+            dropdown_values.append(self._hero_label(h))
             if current_name and h["name"] == current_name:
                 matched_idx = idx
             elif matched_idx is None and not current_name and cur_turn_color and h.get("owner_name") == cur_turn_color:
@@ -1895,6 +1895,16 @@ class GrailApp:
             self.hero_combobox.current(matched_idx)
             self._on_hero_selected()
 
+    def _hero_label(self, h):
+        """Dropdown text for a hero, e.g. "Jeremy (Lv 18) [Red Active]". Also records its owner for coloring."""
+        color_lbl = h.get("owner_name") or "Player"
+        tag = f" [{color_lbl} Active]" if h["is_active"] else ""
+        freeze_tags = self.mem.get_hero_freeze_tags(h["address"])
+        freeze_str = f" [🔒 {', '.join(freeze_tags)}]" if freeze_tags else ""
+        label = f"{h['name']} (Lv {h['level']}){tag}{freeze_str}"
+        self._hero_label_owner[label] = h.get("owner", -1) if h["is_active"] else -1
+        return label
+
     def _update_hero_dropdown_labels(self):
         if not self.mem.is_connected() or not self.heroes_list:
             return
@@ -1903,14 +1913,14 @@ class GrailApp:
         else:
             filtered = self.heroes_list
 
+        # Don't rewrite the box while someone is typing a search into it
+        hc = self.hero_combobox
+        if hc._popup is not None or hc.get() not in hc._all_values:
+            return
+
         current_idx = self.hero_combobox.current()
-        dropdown_values = []
-        for h in filtered:
-            color_lbl = h.get("owner_name") or "Player"
-            tag = f" [{color_lbl} Active]" if h["is_active"] else ""
-            freeze_tags = self.mem.get_hero_freeze_tags(h["address"])
-            freeze_str = f" [🔒 {', '.join(freeze_tags)}]" if freeze_tags else ""
-            dropdown_values.append(f"{h['name']} (Lv {h['level']}){tag}{freeze_str}")
+        self._hero_label_owner = {}
+        dropdown_values = [self._hero_label(h) for h in filtered]
 
         self.hero_combobox["values"] = dropdown_values
         if 0 <= current_idx < len(dropdown_values):
